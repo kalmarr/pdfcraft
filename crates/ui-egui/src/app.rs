@@ -232,6 +232,10 @@ impl PdfCraftApp {
             sig_expanded: Vec::new(),
             a11y_options: a11y_ui::A11yOptions::default(),
             ocr_draft: ocr_ui::OcrDraft::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            eu_trust_list_path: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            eu_trust_list_enabled: false,
             ocr_run: None,
             ocr_batch: None,
             #[cfg(target_arch = "wasm32")]

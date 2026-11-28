@@ -534,6 +534,22 @@ pub(crate) fn preferences_body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tok
     let title5 = tl!("Fill & Sign");
     preference_card(ui, t, title5, Some("pen-tool"), &mut ctx, |ui, ctx| {
         card_fill_and_sign(ui, app, t, ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let label = tl!("Use a local EU Trusted List");
+            let choose = tl!("Choose and enable EU Trusted List");
+            let mut enabled = app.eu_trust_list_enabled;
+            let response = ui.add_enabled_ui(app.eu_trust_list_path.is_some(), |ui| ctx.checkbox(ui, &mut enabled, label, t));
+            if response.inner.changed() {
+                app.set_eu_trust_list_enabled(enabled);
+            }
+            if let Some(path) = &app.eu_trust_list_path {
+                ctx.label_secondary(ui, &path.display().to_string(), t);
+            }
+            if ui.button(choose).clicked() {
+                app.choose_eu_trust_list();
+            }
+        }
     });
     ui.add_space(12.0);
 

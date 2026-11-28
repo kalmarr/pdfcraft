@@ -1,0 +1,6 @@
+Desktop EU Trusted List preferences
+
+Fill & Sign preferences can select and load a local DER or PEM list, and
+remember its path and enabled state. The list starts disabled. Loading or
+removing it revalidates open documents and refreshes their views. Removing
+the list preserves separately trusted certificates.

@@ -16,6 +16,9 @@ use crate::page_cursor::Layer;
 use crate::theme::{self, Tokens};
 use crate::{PdfCraftApp, icons, widgets};
 
+#[cfg(not(target_arch = "wasm32"))]
+const LOCAL_EU_TRUST_LIST: &str = "Local EU Trusted List";
+
 mod dialog;
 mod panel;
 
@@ -654,6 +657,61 @@ impl PdfCraftApp {
         self.apply_trusted_certificates(certs);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn choose_eu_trust_list(&mut self) {
+        let dialog = rfd::AsyncFileDialog::new().add_filter_any_case(tl!("Certificate list"), &["der", "pem"]);
+        self.ask_one(crate::pickers::Ask::File(dialog), None, |app, path| {
+            if path.to_str().is_none() {
+                app.notify_tr("The EU Trusted List path must be valid Unicode");
+            } else if app.load_eu_trust_list(&path) {
+                app.eu_trust_list_path = Some(path);
+            }
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_eu_trust_list_enabled(&mut self, enabled: bool) {
+        if enabled {
+            if let Some(path) = self.eu_trust_list_path.clone() {
+                self.load_eu_trust_list(&path);
+            }
+        } else if self.eu_trust_list_enabled {
+            self.session.remove_trust_list(LOCAL_EU_TRUST_LIST);
+            self.eu_trust_list_enabled = false;
+            for view in &mut self.views {
+                view.invalidate_content();
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load_eu_trust_list(&mut self, path: &std::path::Path) -> bool {
+        use std::io::Read as _;
+
+        let load = || -> Result<sign::trust::TrustList, Box<dyn std::error::Error>> {
+            if !std::fs::metadata(path)?.is_file() {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "expected a regular file").into());
+            }
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)?.take(sign::trust::MAX_LIST_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+            Ok(sign::trust::TrustList::from_bytes(LOCAL_EU_TRUST_LIST, &bytes)?)
+        };
+        match load() {
+            Ok(list) => {
+                self.session.add_trust_list(list);
+                self.eu_trust_list_enabled = true;
+                for view in &mut self.views {
+                    view.invalidate_content();
+                }
+                true
+            }
+            Err(error) => {
+                self.notify_fmt("Couldn't load the EU Trusted List: {error}", &[("error", &error.to_string())]);
+                false
+            }
+        }
+    }
+
     /// Replace the trust store and redraw from the rebuilt display copy. One helper
     /// so no caller can revalidate without invalidating: trust changes verdicts,
     /// verdicts choose what the display copy shows, and the old rasters would
@@ -810,6 +868,37 @@ mod tests {
         app.sign_draft = Some(draft);
         let i = app.create_digital_id()?;
         Ok(PathBuf::from(&app.digital_ids[i].path))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn local_eu_trust_survives_restart_and_can_be_disabled_independently() {
+        let dir = scratch();
+        let path = dir.join("list.der");
+        let key = PrivateKey::generate_p256().unwrap();
+        let cert = Certificate::self_signed(&Name::build("Test CA", "", "", "", ""), &key, sign::Time::from_unix(0), 1, &[1]).unwrap();
+        std::fs::write(&path, &cert.raw).unwrap();
+
+        let mut app = PdfCraftApp::new();
+        assert!(app.session.trust_lists().is_empty());
+        app.apply_trusted_certificates(vec![cert]);
+        app.eu_trust_list_path = Some(path.clone());
+        app.set_eu_trust_list_enabled(true);
+
+        let mut reopened = PdfCraftApp::new();
+        reopened.restore(&app.persist());
+        assert_eq!(reopened.session.trust_lists().len(), 1);
+        assert_eq!(reopened.eu_trust_list_path.as_ref(), Some(&path));
+        reopened.set_eu_trust_list_enabled(false);
+        assert!(reopened.session.trust_lists().is_empty());
+        assert_eq!(reopened.session.trusted_certificates().len(), 1);
+
+        std::fs::write(&path, b"malformed").unwrap();
+        reopened.set_eu_trust_list_enabled(true);
+        assert!(!reopened.eu_trust_list_enabled);
+        assert!(reopened.session.trust_lists().is_empty());
+        assert!(reopened.toast.is_some());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

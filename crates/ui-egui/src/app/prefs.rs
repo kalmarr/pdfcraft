@@ -159,6 +159,7 @@ impl PdfCraftApp {
             // macOS Keychain and Windows store identities are read from their OS key stores each time.
             "digital_ids": self.digital_ids.iter().filter(|e| !e.path.starts_with("keychain:") && !e.path.starts_with("windows:")).collect::<Vec<_>>(),
             "trusted": trusted,
+            "eu_trust_list": self.saved_eu_trust_list(),
             "custom_stamps": stamps_ui::encode(&self.custom_stamps),
             "javascript": self.session.javascript(),
             "actions": actions_ui::encode(&self.custom_actions),
@@ -555,8 +556,27 @@ impl PdfCraftApp {
         }
     }
 
+    fn saved_eu_trust_list(&self) -> serde_json::Value {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            serde_json::json!({
+                "path": self.eu_trust_list_path.as_deref().and_then(std::path::Path::to_str),
+                "enabled": self.eu_trust_list_enabled,
+            })
+        }
+        #[cfg(target_arch = "wasm32")]
+        serde_json::Value::Null
+    }
+
     /// Saved signatures, stamps, actions and trusted certificates.
     fn restore_signature_prefs(&mut self, v: &serde_json::Value) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.set_eu_trust_list_enabled(false);
+            let saved = &v["eu_trust_list"];
+            self.eu_trust_list_path = saved["path"].as_str().map(std::path::PathBuf::from);
+            self.set_eu_trust_list_enabled(saved["enabled"].as_bool() == Some(true));
+        }
         if let Ok(s) = serde_json::from_value::<Vec<Vec<[f32; 2]>>>(v["signature"].clone())
             && s.iter().all(|st| st.iter().all(|p| p.iter().all(|x| x.is_finite())))
         {
